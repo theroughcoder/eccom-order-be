@@ -277,6 +277,45 @@ public class OrderService {
         log.info("Order {} marked paid via payment intent {}", id, request.getPaymentIntentId());
     }
 
+    /**
+     * Marks a paid order as delivered. Repeating the call on a delivered order is a no-op, so a
+     * double click or retry is harmless. Unpaid or cancelled orders cannot be delivered.
+     */
+    @Transactional
+    public OrderResponse deliverOrder(Long id) {
+        Order order = orderRepository.findById(id)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Order not found"));
+        if (order.getDeliveryStatus() == DeliveryStatus.DELIVERED) {
+            return mapToResponse(order);
+        }
+        if (order.getDeliveryStatus() == DeliveryStatus.CANCELLED) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Cancelled orders cannot be delivered");
+        }
+        if (!order.isPaid()) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Order must be paid before it can be delivered");
+        }
+        order.setDeliveryStatus(DeliveryStatus.DELIVERED);
+        order.setDeliveredAt(LocalDateTime.now());
+        Order saved = orderRepository.save(order);
+        log.info("Order {} marked delivered", id);
+        return mapToResponse(saved);
+    }
+
+    /**
+     * Deletes an unpaid order and its items. Paid orders are kept, because they are the record of a
+     * completed payment (needed for refunds, disputes and accounting).
+     */
+    @Transactional
+    public void deleteOrder(Long id) {
+        Order order = orderRepository.findById(id)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Order not found"));
+        if (order.isPaid()) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Paid orders cannot be deleted");
+        }
+        orderRepository.delete(order);  // order_items go with it (cascade + orphanRemoval)
+        log.info("Order {} deleted", id);
+    }
+
     private OrderResponse mapToResponse(Order order) {
         OrderResponse response = new OrderResponse();
         response.setId(order.getId());

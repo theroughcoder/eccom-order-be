@@ -50,6 +50,22 @@ public class OrderController {
         return orderService.createOrder(request, authHeader);
     }
 
+    // Admin: mark a paid order as delivered. Returns the updated order.
+    // The Authorization header is required like the other order endpoints, but not yet checked for an admin role.
+    @PutMapping("/{id}/deliver")
+    public OrderResponse deliverOrder(@RequestHeader("Authorization") String authHeader,
+                                      @PathVariable Long id) {
+        return orderService.deliverOrder(id);
+    }
+
+    // Admin: delete an unpaid order. 204 on success, 409 if the order is paid.
+    @DeleteMapping("/{id}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void deleteOrder(@RequestHeader("Authorization") String authHeader,
+                            @PathVariable Long id) {
+        orderService.deleteOrder(id);
+    }
+
     @PutMapping("/{id}/pay")
     public void markOrderPaid(@PathVariable Long id, @RequestBody MarkOrderPaidRequest request) {
         orderService.markOrderPaid(id, request);
