@@ -2,11 +2,14 @@ package be.ecom_order_be.service;
 
 import be.ecom_order_be.client.PaymentServiceClient;
 import be.ecom_order_be.client.ProductServiceClient;
+import be.ecom_order_be.client.UserServiceClient;
 import be.ecom_order_be.dto.request.CreatePaymentIntentRequest;
 import be.ecom_order_be.dto.request.MarkOrderPaidRequest;
 import be.ecom_order_be.dto.request.OrderRequest;
 import be.ecom_order_be.dto.request.ProductStockItem;
 import be.ecom_order_be.dto.request.ValidateProducStockCountRequest;
+import be.ecom_order_be.dto.response.AdminOrderResponse;
+import be.ecom_order_be.dto.response.DashboardSummaryResponse;
 import be.ecom_order_be.dto.response.OrderHistoryResponse;
 import be.ecom_order_be.dto.response.OrderItemResponse;
 import be.ecom_order_be.dto.response.OrderResponse;
@@ -26,6 +29,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.client.HttpClientErrorException;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.math.BigDecimal;
@@ -33,7 +37,11 @@ import java.time.Instant;
 import java.time.LocalDateTime;
 import java.util.Base64;
 import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
+import java.util.function.Supplier;
 import java.util.stream.Collectors;
 
 @Slf4j
@@ -43,6 +51,7 @@ public class OrderService {
 
     private final OrderRepository orderRepository;
     private final ProductServiceClient productServiceClient;
+    private final UserServiceClient userServiceClient;
     private final PaymentServiceClient paymentServiceClient;
     private final OrderEventPublisher orderEventPublisher;
     private final ObjectMapper objectMapper = new ObjectMapper();
@@ -62,6 +71,76 @@ public class OrderService {
             r.setDeliveredAt(order.getDeliveredAt());
             return r;
         }).collect(Collectors.toList());
+    }
+
+    /**
+     * Figures for the admin dashboard. Order totals come from this service's database; the user
+     * count and per-category product counts come from the user and product services, which also
+     * verify the caller's token (this service does not check signatures itself).
+     * Totals cover every order, paid or not.
+     */
+    public DashboardSummaryResponse getDashboardSummary(String authHeader) {
+        long numUsers = callDownstream("user", () -> userServiceClient.countUsers(authHeader));
+        List<DashboardSummaryResponse.CategoryCount> categories =
+                callDownstream("product", () -> productServiceClient.getCategoryCounts(authHeader));
+
+        List<DashboardSummaryResponse.DailySale> daily = orderRepository.findDailySales().stream()
+                .map(d -> new DashboardSummaryResponse.DailySale(d.getId(), d.getSales() != null ? d.getSales() : 0d))
+                .collect(Collectors.toList());
+
+        return new DashboardSummaryResponse(
+                List.of(new DashboardSummaryResponse.UserCount(numUsers)),
+                List.of(new DashboardSummaryResponse.OrderTotals(orderRepository.count(), orderRepository.sumTotalPrice())),
+                daily,
+                categories);
+    }
+
+    /**
+     * Every order, newest first, for the admin order list. Orders store the user's email; names
+     * are looked up in one call to the user service (which also verifies the caller's token).
+     */
+    public List<AdminOrderResponse> getAllOrders(String authHeader) {
+        List<OrderRepository.OrderListRow> rows = orderRepository.findAllForAdminList();
+        if (rows.isEmpty()) {
+            return List.of();
+        }
+        Set<String> emails = rows.stream()
+                .map(OrderRepository.OrderListRow::getUserId)
+                .filter(Objects::nonNull)
+                .collect(Collectors.toSet());
+        Map<String, String> names = emails.isEmpty() ? Map.of()
+                : callDownstream("user", () -> userServiceClient.getNamesByEmail(emails, authHeader));
+
+        return rows.stream().map(row -> {
+            AdminOrderResponse r = new AdminOrderResponse();
+            r.setId(row.getId());
+            String name = row.getUserId() != null ? names.get(row.getUserId()) : null;
+            r.setUser(name != null ? new AdminOrderResponse.OrderUser(name) : null);
+            r.setCreatedAt(row.getCreatedAt());
+            r.setTotalPrice(row.getTotalPrice());
+            r.setPaid(row.getPaid());
+            r.setPaidAt(row.getPaidAt());
+            r.setDeliveryStatus(row.getDeliveryStatus());
+            r.setDelivered(row.getDeliveryStatus() == DeliveryStatus.DELIVERED);
+            r.setDeliveredAt(row.getDeliveredAt());
+            return r;
+        }).collect(Collectors.toList());
+    }
+
+    // A rejected token (401/403) is passed back to the caller as-is; any other failure is a 502.
+    private <T> T callDownstream(String service, Supplier<T> call) {
+        try {
+            return call.get();
+        } catch (HttpClientErrorException e) {
+            if (e.getStatusCode().value() == 401 || e.getStatusCode().value() == 403) {
+                throw new ResponseStatusException(e.getStatusCode(), "Not authorized");
+            }
+            log.error("{} service rejected dashboard summary request: {}", service, e.getStatusCode(), e);
+            throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "Unable to load dashboard figures from the " + service + " service");
+        } catch (Exception e) {
+            log.error("{} service call failed for dashboard summary", service, e);
+            throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "Unable to load dashboard figures from the " + service + " service");
+        }
     }
 
     private String extractUserIdFromToken(String authHeader) {

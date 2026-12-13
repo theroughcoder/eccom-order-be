@@ -2,6 +2,8 @@ package be.ecom_order_be.controller;
 
 import be.ecom_order_be.dto.request.MarkOrderPaidRequest;
 import be.ecom_order_be.dto.request.OrderRequest;
+import be.ecom_order_be.dto.response.AdminOrderResponse;
+import be.ecom_order_be.dto.response.DashboardSummaryResponse;
 import be.ecom_order_be.dto.response.OrderHistoryResponse;
 import be.ecom_order_be.dto.response.OrderResponse;
 import be.ecom_order_be.service.OrderService;
@@ -21,6 +23,18 @@ public class OrderController {
     @GetMapping("/history")
     public List<OrderHistoryResponse> getOrderHistory(@RequestHeader("Authorization") String authHeader) {
         return orderService.getOrderHistory(authHeader);
+    }
+
+    // Admin order list: every order, newest first.
+    @GetMapping
+    public List<AdminOrderResponse> getAllOrders(@RequestHeader("Authorization") String authHeader) {
+        return orderService.getAllOrders(authHeader);
+    }
+
+    // Declared before /{id} for readability; Spring already prefers this literal path over the pattern.
+    @GetMapping("/summary")
+    public DashboardSummaryResponse getDashboardSummary(@RequestHeader("Authorization") String authHeader) {
+        return orderService.getDashboardSummary(authHeader);
     }
 
     @GetMapping("/{id}")

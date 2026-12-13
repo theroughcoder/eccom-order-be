@@ -1,11 +1,16 @@
 package be.ecom_order_be.client;
 
 import be.ecom_order_be.dto.request.ValidateProducStockCountRequest;
+import be.ecom_order_be.dto.response.DashboardSummaryResponse;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.core.ParameterizedTypeReference;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Component;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.client.RestClient;
+
+import java.util.List;
 
 @Component
 public class ProductServiceClient {
@@ -25,5 +30,15 @@ public class ProductServiceClient {
                 .body(request)
                 .retrieve()
                 .body(String.class);
+    }
+
+    /** Products per category. The caller's token is forwarded; the product service verifies it. */
+    public List<DashboardSummaryResponse.CategoryCount> getCategoryCounts(String authHeader) {
+        List<DashboardSummaryResponse.CategoryCount> counts = restClient.get()
+                .uri("/api/products/category-counts")
+                .header(HttpHeaders.AUTHORIZATION, authHeader)
+                .retrieve()
+                .body(new ParameterizedTypeReference<>() {});
+        return counts != null ? counts : List.of();
     }
 }
